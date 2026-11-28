@@ -184,7 +184,7 @@ export class VoxelWorld {
   }
 
   private getChestsStorageKey(): string {
-    return `verdantcraft_chests_v2_${this.seed}`;
+    return `verdantcraft_chests_v3_${this.seed}`;
   }
 
   private loadEdits() {

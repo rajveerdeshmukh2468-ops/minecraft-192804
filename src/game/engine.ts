@@ -7,6 +7,7 @@ import {
   CloudSystem,
   CycleManager,
   DroppedItemManager,
+  HostileMobManager,
   ParticleBurstManager,
   PassiveMobManager,
 } from './entities';
@@ -25,6 +26,12 @@ export interface HudSnapshot {
   headInWater: boolean;
   ridingBoat: boolean;
   ridingCycle: boolean;
+  health: number;
+  maxHealth: number;
+  shieldBlocking: boolean;
+  hurtFlash: boolean;
+  isNight: boolean;
+  monsterCount: number;
   pointerLocked: boolean;
   targetLabel: string | null;
   noticeText: string | null;
@@ -89,6 +96,7 @@ export class MinecraftEngine {
 
   private world!: VoxelWorld;
   private mobs!: PassiveMobManager;
+  private hostiles!: HostileMobManager;
   private boats!: BoatManager;
   private cycles!: CycleManager;
   private drops!: DroppedItemManager;
@@ -98,6 +106,11 @@ export class MinecraftEngine {
   private highlightBox!: THREE.LineSegments;
   private heldGroup!: THREE.Group;
   private heldBlockMesh!: THREE.Mesh;
+  private heldPickaxeGroup!: THREE.Group;
+  private heldSwordGroup!: THREE.Group;
+  private heldShieldGroup!: THREE.Group;
+  private heldToolGeos: THREE.BufferGeometry[] = [];
+  private heldToolMats: THREE.Material[] = [];
   private sunDisc!: THREE.Mesh;
   private moonDisc!: THREE.Mesh;
   private starPoints!: THREE.Points;
@@ -126,11 +139,17 @@ export class MinecraftEngine {
   private walkBob = 0;
   private strideAccum = 0;
   private swingTimer = 0;
+  private health = 20;
+  private readonly maxHealth = 20;
+  private hurtTimer = 0;
+  private regenAccum = 0;
+  private rightMouseDown = false;
+  private prevIsNight = false;
 
   // Controls & interaction
   private keys = new Set<string>();
   private pointerLocked = false;
-  private activeItem: ItemId | null = ItemId.Grass;
+  private activeItem: ItemId | null = ItemId.Pickaxe;
   private paused = true;
   private draggingLook = false;
   private dragMoved = false;
@@ -312,6 +331,7 @@ export class MinecraftEngine {
     this.particles = new ParticleBurstManager(this.scene);
     this.boats = new BoatManager(this.scene);
     this.cycles = new CycleManager(this.scene);
+    this.hostiles = new HostileMobManager(this.scene);
     this.drops = new DroppedItemManager(this.scene, this.atlas.colorTexture);
   }
 
@@ -336,6 +356,8 @@ export class MinecraftEngine {
     this.pitch = -0.05;
     this.mountedBoatId = null;
     this.mountedCycleId = null;
+    this.health = this.maxHealth;
+    this.hurtTimer = 0;
 
     this.world.updateChunksAroundPlayer(this.px, this.pz, 64);
     this.world.flushDirtyChunksImmediate();
@@ -366,6 +388,63 @@ export class MinecraftEngine {
     this.heldBlockMesh = new THREE.Mesh(geo, mat);
     this.heldBlockMesh.rotation.set(0.25, -0.55, 0.12);
     this.heldGroup.add(this.heldBlockMesh);
+
+    const woodMat = new THREE.MeshStandardMaterial({ color: 0x9b6d3f, roughness: 0.78, metalness: 0.02 });
+    const ironMat = new THREE.MeshStandardMaterial({ color: 0xd0d8e2, roughness: 0.32, metalness: 0.72 });
+    const darkIronMat = new THREE.MeshStandardMaterial({ color: 0x7a838e, roughness: 0.45, metalness: 0.6 });
+    const bossMat = new THREE.MeshStandardMaterial({ color: 0x34d399, roughness: 0.3, metalness: 0.5 });
+    this.heldToolMats.push(woodMat, ironMat, darkIronMat, bossMat);
+
+    // 3D Pickaxe Viewmodel
+    this.heldPickaxeGroup = new THREE.Group();
+    const pickHandleGeo = new THREE.BoxGeometry(0.055, 0.48, 0.055);
+    const pickHeadGeo = new THREE.BoxGeometry(0.38, 0.07, 0.07);
+    const pickTipGeo = new THREE.BoxGeometry(0.09, 0.09, 0.07);
+    this.heldToolGeos.push(pickHandleGeo, pickHeadGeo, pickTipGeo);
+    const pHandle = new THREE.Mesh(pickHandleGeo, woodMat);
+    const pHead = new THREE.Mesh(pickHeadGeo, ironMat);
+    pHead.position.set(0, 0.21, 0);
+    const pTipL = new THREE.Mesh(pickTipGeo, darkIronMat);
+    pTipL.position.set(-0.2, 0.16, 0);
+    pTipL.rotation.z = 0.45;
+    const pTipR = new THREE.Mesh(pickTipGeo, darkIronMat);
+    pTipR.position.set(0.2, 0.16, 0);
+    pTipR.rotation.z = -0.45;
+    this.heldPickaxeGroup.add(pHandle, pHead, pTipL, pTipR);
+    this.heldPickaxeGroup.rotation.set(-0.35, -0.45, 0.2);
+    this.heldGroup.add(this.heldPickaxeGroup);
+
+    // 3D Sword Viewmodel
+    this.heldSwordGroup = new THREE.Group();
+    const swordGripGeo = new THREE.BoxGeometry(0.05, 0.16, 0.05);
+    const swordGuardGeo = new THREE.BoxGeometry(0.18, 0.045, 0.065);
+    const swordBladeGeo = new THREE.BoxGeometry(0.075, 0.46, 0.03);
+    this.heldToolGeos.push(swordGripGeo, swordGuardGeo, swordBladeGeo);
+    const sGrip = new THREE.Mesh(swordGripGeo, woodMat);
+    sGrip.position.set(0, -0.1, 0);
+    const sGuard = new THREE.Mesh(swordGuardGeo, darkIronMat);
+    sGuard.position.set(0, 0.0, 0);
+    const sBlade = new THREE.Mesh(swordBladeGeo, ironMat);
+    sBlade.position.set(0, 0.25, 0);
+    this.heldSwordGroup.add(sGrip, sGuard, sBlade);
+    this.heldSwordGroup.rotation.set(-0.42, -0.35, 0.12);
+    this.heldGroup.add(this.heldSwordGroup);
+
+    // 3D Shield Viewmodel
+    this.heldShieldGroup = new THREE.Group();
+    const shieldBoardGeo = new THREE.BoxGeometry(0.38, 0.52, 0.055);
+    const shieldRimGeo = new THREE.BoxGeometry(0.42, 0.56, 0.04);
+    const shieldBossGeo = new THREE.BoxGeometry(0.11, 0.11, 0.075);
+    this.heldToolGeos.push(shieldBoardGeo, shieldRimGeo, shieldBossGeo);
+    const shRim = new THREE.Mesh(shieldRimGeo, darkIronMat);
+    const shBoard = new THREE.Mesh(shieldBoardGeo, woodMat);
+    shBoard.position.set(0, 0, 0.01);
+    const shBoss = new THREE.Mesh(shieldBossGeo, bossMat);
+    shBoss.position.set(0, 0.02, 0.025);
+    this.heldShieldGroup.add(shRim, shBoard, shBoss);
+    this.heldShieldGroup.rotation.set(0.08, -0.4, 0.05);
+    this.heldGroup.add(this.heldShieldGroup);
+
     this.heldGroup.position.set(0.46, -0.38, -0.68);
     this.camera.add(this.heldGroup);
     this.setActiveItem(this.activeItem);
@@ -375,8 +454,25 @@ export class MinecraftEngine {
     this.activeItem = itemId;
     if (!this.heldBlockMesh) return;
 
+    this.heldBlockMesh.visible = false;
+    this.heldPickaxeGroup.visible = false;
+    this.heldSwordGroup.visible = false;
+    this.heldShieldGroup.visible = false;
+
     if (itemId === null) {
-      this.heldBlockMesh.visible = false;
+      return;
+    }
+
+    if (itemId === ItemId.Pickaxe) {
+      this.heldPickaxeGroup.visible = true;
+      return;
+    }
+    if (itemId === ItemId.Sword) {
+      this.heldSwordGroup.visible = true;
+      return;
+    }
+    if (itemId === ItemId.Shield) {
+      this.heldShieldGroup.visible = true;
       return;
     }
 
@@ -456,6 +552,7 @@ export class MinecraftEngine {
     if (paused) {
       this.keys.clear();
       this.draggingLook = false;
+      this.rightMouseDown = false;
       if (document.pointerLockElement === this.renderer.domElement) {
         document.exitPointerLock();
       }
@@ -477,12 +574,14 @@ export class MinecraftEngine {
     }
     this.world.dispose();
     this.mobs.dispose();
+    this.hostiles.dispose();
     this.boats.dispose();
     this.cycles.dispose();
     this.drops.dispose();
 
     this.boats = new BoatManager(this.scene);
     this.cycles = new CycleManager(this.scene);
+    this.hostiles = new HostileMobManager(this.scene);
     this.drops = new DroppedItemManager(this.scene, this.atlas.colorTexture);
     this.initWorld(newSeed);
   }
@@ -490,6 +589,8 @@ export class MinecraftEngine {
   public resetToSpawn() {
     this.mountedBoatId = null;
     this.mountedCycleId = null;
+    this.health = this.maxHealth;
+    this.hurtTimer = 0;
     this.px = -2.5;
     this.pz = 5.5;
     const surf = this.world.getSurfaceHeightAt(Math.floor(this.px), Math.floor(this.pz));
@@ -627,6 +728,10 @@ export class MinecraftEngine {
   private onMouseDown = (e: MouseEvent) => {
     if (this.paused) return;
 
+    if (e.button === 2) {
+      this.rightMouseDown = true;
+    }
+
     if (this.pointerLocked) {
       if (e.button === 0) this.interact('break', e.shiftKey);
       else if (e.button === 2) this.interact('place', e.shiftKey);
@@ -682,6 +787,9 @@ export class MinecraftEngine {
   };
 
   private onMouseUp = (e: MouseEvent) => {
+    if (e.button === 2) {
+      this.rightMouseDown = false;
+    }
     if (this.paused) return;
     if (!this.pointerLocked && e.button === 0) {
       if (this.draggingLook && !this.dragMoved) {
@@ -726,13 +834,62 @@ export class MinecraftEngine {
     return null;
   }
 
+  private getTargetMonster(): number | null {
+    const colliders = this.hostiles.getRayCastColliders();
+    if (colliders.length === 0) return null;
+    _rayDir.set(0, 0, -1).applyEuler(this.camera.rotation).normalize();
+    this.boatRaycaster.set(this.camera.position, _rayDir);
+    this.boatRaycaster.near = 0.2;
+    this.boatRaycaster.far = 4.6;
+    const hits = this.boatRaycaster.intersectObjects(colliders, false);
+    if (hits.length > 0) {
+      const monsterId = hits[0].object.userData.monsterId as number | undefined;
+      if (monsterId) return monsterId;
+    }
+    return null;
+  }
+
   private getTargetVoxel(includeWater = false): VoxelHit | null {
     _rayDir.set(0, 0, -1).applyEuler(this.camera.rotation).normalize();
     return this.world.raycastVoxel(this.camera.position, _rayDir, 6.5, includeWater);
   }
 
+  private isShieldBlocking(): boolean {
+    return this.activeItem === ItemId.Shield && (this.rightMouseDown || this.keys.has('KeyP'));
+  }
+
   private interact(action: 'break' | 'place' | 'pick', shiftHeld = false) {
     this.swingTimer = 1.0;
+
+    // 0. Check if attacking a Night Monster with Left-Click
+    if (action === 'break') {
+      const targetMonsterId = this.getTargetMonster();
+      if (targetMonsterId !== null) {
+        const damage =
+          this.activeItem === ItemId.Sword
+            ? 3
+            : this.activeItem === ItemId.Pickaxe
+            ? 2
+            : 1;
+        audioEngine.playSwordSwing();
+        audioEngine.playMonsterHit();
+        const res = this.hostiles.damageMob(targetMonsterId, damage, this.px, this.pz);
+        if (res) {
+          this.particles.spawnBurst(res.x - 0.5, res.y + 0.6, res.z - 0.5, '#ef4444', 10);
+          if (res.killed) {
+            this.particles.spawnBurst(res.x - 0.5, res.y + 0.6, res.z - 0.5, '#fde047', 12);
+            const loot =
+              res.kind === 'zombie'
+                ? ItemId.GoldBlock
+                : res.kind === 'skeleton'
+                ? ItemId.Glowstone
+                : ItemId.Glass;
+            this.drops.spawnDrop(loot, 1, res.x, res.y + 0.5, res.z);
+          }
+        }
+        return;
+      }
+    }
 
     // 1. Check if targeting a Boat first
     const targetBoatId = this.getTargetBoat();
@@ -795,7 +952,12 @@ export class MinecraftEngine {
       action === 'place' &&
       (this.activeItem === ItemId.OakBoat || this.activeItem === ItemId.EmptyBucket);
     const hit = this.getTargetVoxel(holdingWaterTool);
-    if (!hit) return;
+    if (!hit) {
+      if (action === 'break' && (this.activeItem === ItemId.Sword || this.activeItem === ItemId.Pickaxe)) {
+        audioEngine.playSwordSwing();
+      }
+      return;
+    }
 
     if (action === 'pick') {
       const drop = blockIdToDropItem(hit.blockId);
@@ -811,12 +973,24 @@ export class MinecraftEngine {
 
       const brokenId = hit.blockId;
       if (this.world.setBlock(hit.x, hit.y, hit.z, BlockId.Air)) {
-        this.particles.spawnBurst(hit.x, hit.y, hit.z, def.particleColor, 12);
+        const usingPickaxe = this.activeItem === ItemId.Pickaxe;
+        const isStoneOrOre =
+          brokenId === BlockId.Stone ||
+          brokenId === BlockId.Cobblestone ||
+          brokenId === BlockId.Bricks ||
+          brokenId === BlockId.GoldBlock ||
+          brokenId === BlockId.Glowstone;
+
+        this.particles.spawnBurst(hit.x, hit.y, hit.z, def.particleColor, usingPickaxe ? 18 : 12);
         audioEngine.playBlockBreak(def.sound);
+        if (usingPickaxe && isStoneOrOre) {
+          audioEngine.playPickaxeMine();
+        }
 
         const dropItem = blockIdToDropItem(brokenId);
         if (dropItem !== null) {
-          this.drops.spawnDrop(dropItem, 1, hit.x + 0.5, hit.y + 0.35, hit.z + 0.5);
+          const dropCount = usingPickaxe && isStoneOrOre && Math.random() < 0.35 ? 2 : 1;
+          this.drops.spawnDrop(dropItem, dropCount, hit.x + 0.5, hit.y + 0.35, hit.z + 0.5);
         }
         if (brokenId === BlockId.Chest) {
           const contents = this.world.popChestContents(hit.x, hit.y, hit.z);
@@ -1122,15 +1296,27 @@ export class MinecraftEngine {
     this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
 
     if (this.swingTimer > 0) {
-      this.swingTimer = Math.max(0, this.swingTimer - dt * 5.2);
+      const swingSpeed = this.activeItem === ItemId.Pickaxe || this.activeItem === ItemId.Sword ? 6.8 : 5.2;
+      this.swingTimer = Math.max(0, this.swingTimer - dt * swingSpeed);
     }
     const swingAngle = Math.sin(this.swingTimer * Math.PI) * 0.65;
-    this.heldGroup.position.set(
-      0.46 + Math.cos(this.walkBob * 0.5) * 0.014,
-      -0.38 + Math.abs(Math.sin(this.walkBob)) * -0.018 - swingAngle * 0.08,
-      -0.68 - swingAngle * 0.14
-    );
-    this.heldGroup.rotation.set(-swingAngle * 0.75, swingAngle * 0.35, 0);
+
+    if (this.isShieldBlocking()) {
+      // Raise Oak Shield across center-left defensive guard
+      this.heldGroup.position.set(
+        THREE.MathUtils.damp(this.heldGroup.position.x, 0.14, 16, dt),
+        THREE.MathUtils.damp(this.heldGroup.position.y, -0.22, 16, dt),
+        THREE.MathUtils.damp(this.heldGroup.position.z, -0.52, 16, dt)
+      );
+      this.heldGroup.rotation.set(0.08, 0.32, 0.05);
+    } else {
+      this.heldGroup.position.set(
+        0.46 + Math.cos(this.walkBob * 0.5) * 0.014,
+        -0.38 + Math.abs(Math.sin(this.walkBob)) * -0.018 - swingAngle * 0.08,
+        -0.68 - swingAngle * 0.14
+      );
+      this.heldGroup.rotation.set(-swingAngle * 0.75, swingAngle * 0.35, 0);
+    }
   }
 
   private updateAtmosphere(dt: number): string {
@@ -1283,13 +1469,89 @@ export class MinecraftEngine {
       });
 
       const timeLabel = this.updateAtmosphere(dt);
+      const isNight = timeLabel === 'Starlight';
+
+      if (isNight !== this.prevIsNight) {
+        this.prevIsNight = isNight;
+        if (isNight) {
+          this.showNotice('Nightfall · Night monsters prowl in the dark');
+        } else {
+          this.showNotice('Dawn breaks · Night monsters fade with the sun');
+        }
+      }
+
+      if (this.hurtTimer > 0) {
+        this.hurtTimer = Math.max(0, this.hurtTimer - dt);
+      } else if (!this.paused && this.health < this.maxHealth) {
+        this.regenAccum += dt;
+        if (this.regenAccum >= (isNight ? 4.5 : 2.5)) {
+          this.regenAccum = 0;
+          this.health = Math.min(this.maxHealth, this.health + 1);
+        }
+      }
+
+      if (!this.paused) {
+        this.hostiles.update(
+          dt,
+          this.world,
+          this.px,
+          this.py,
+          this.pz,
+          isNight,
+          (mob) => {
+            const dx = mob.x - this.px;
+            const dz = mob.z - this.pz;
+            const len = Math.max(0.1, Math.hypot(dx, dz));
+            const knockX = dx / len;
+            const knockZ = dz / len;
+
+            if (this.isShieldBlocking()) {
+              audioEngine.playShieldBlock();
+              this.particles.spawnBurst(mob.x - 0.5, mob.y + 0.8, mob.z - 0.5, '#cbd5e1', 8);
+              this.showNotice(`Blocked ${mob.name} with Oak Shield`);
+              return { blocked: true, knockX, knockZ };
+            }
+
+            const rawDmg = mob.kind === 'zombie' ? 3 : 2;
+            const finalDmg = this.activeItem === ItemId.Shield ? Math.max(1, Math.floor(rawDmg / 2)) : rawDmg;
+            this.health = Math.max(0, this.health - finalDmg);
+            this.hurtTimer = 0.45;
+            this.regenAccum = 0;
+            audioEngine.playPlayerHurt();
+
+            // Mild player knockback when not mounted
+            if (this.mountedBoatId === null && this.mountedCycleId === null && !this.flying) {
+              this.vx -= knockX * 5.2;
+              this.vz -= knockZ * 5.2;
+              this.vy = Math.max(this.vy, 3.2);
+            }
+
+            if (this.health <= 0) {
+              this.resetToSpawn();
+              this.showNotice('Defeated by night monsters — returned safely to spawn');
+            }
+            return { blocked: false, knockX, knockZ };
+          },
+          (mx, my, mz) => {
+            this.particles.spawnBurst(mx - 0.5, my, mz - 0.5, '#9ca3af', 8);
+          }
+        );
+      }
 
       // Highlight box & target label
       let targetLabel: string | null = null;
       if (!this.paused) {
-        const boatHit = this.getTargetBoat();
-        const cycleHit = boatHit === null ? this.getTargetCycle() : null;
-        if (boatHit !== null) {
+        const monsterHit = this.getTargetMonster();
+        const boatHit = monsterHit === null ? this.getTargetBoat() : null;
+        const cycleHit = monsterHit === null && boatHit === null ? this.getTargetCycle() : null;
+
+        if (monsterHit !== null) {
+          const mob = this.hostiles.getMobById(monsterHit);
+          this.highlightBox.visible = false;
+          if (mob) {
+            targetLabel = `${mob.name} (${mob.hp}/${mob.maxHp} HP) · Left-Click Attack`;
+          }
+        } else if (boatHit !== null) {
           this.highlightBox.visible = false;
           targetLabel = 'Oak Boat · Right-Click to Ride';
         } else if (cycleHit !== null) {
@@ -1334,6 +1596,12 @@ export class MinecraftEngine {
           headInWater: this.headInWater,
           ridingBoat: this.mountedBoatId !== null,
           ridingCycle: this.mountedCycleId !== null,
+          health: this.health,
+          maxHealth: this.maxHealth,
+          shieldBlocking: this.isShieldBlocking(),
+          hurtFlash: this.hurtTimer > 0.15,
+          isNight,
+          monsterCount: this.hostiles.getRayCastColliders().length,
           pointerLocked: this.pointerLocked,
           targetLabel,
           noticeText: this.noticeText,
@@ -1377,6 +1645,7 @@ export class MinecraftEngine {
 
     this.world.dispose();
     this.mobs.dispose();
+    this.hostiles.dispose();
     this.boats.dispose();
     this.cycles.dispose();
     this.drops.dispose();
@@ -1387,6 +1656,8 @@ export class MinecraftEngine {
     (this.highlightBox.material as THREE.Material).dispose();
     this.heldBlockMesh.geometry.dispose();
     (this.heldBlockMesh.material as THREE.Material).dispose();
+    this.heldToolGeos.forEach((g) => g.dispose());
+    this.heldToolMats.forEach((m) => m.dispose());
     this.sunDisc.geometry.dispose();
     (this.sunDisc.material as THREE.Material).dispose();
     this.moonDisc.geometry.dispose();

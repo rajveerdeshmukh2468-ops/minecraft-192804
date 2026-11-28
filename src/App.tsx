@@ -5,9 +5,12 @@ import {
   ChevronUp,
   Compass,
   Feather,
+  Heart,
+  Moon,
   Pause,
   Play,
   RefreshCw,
+  Shield,
   Sun,
   Volume2,
   VolumeX,
@@ -27,13 +30,13 @@ import {
 const TIME_MODES: Array<{ id: TimeMode; label: string }> = [
   { id: 'day', label: 'Daylight' },
   { id: 'sunset', label: 'Golden Hour' },
-  { id: 'night', label: 'Starlight' },
+  { id: 'night', label: 'Night' },
   { id: 'cycle', label: 'Cycle' },
 ];
 
 function loadInventoryForSeed(seed: number): Array<ItemStack | null> {
   try {
-    const raw = localStorage.getItem(`verdantcraft_inv_v2_${seed}`);
+    const raw = localStorage.getItem(`verdantcraft_inv_v3_${seed}`);
     if (raw) {
       const parsed = JSON.parse(raw) as Array<ItemStack | null>;
       if (Array.isArray(parsed) && parsed.length === 36) return parsed;
@@ -80,6 +83,12 @@ export default function App() {
     headInWater: false,
     ridingBoat: false,
     ridingCycle: false,
+    health: 20,
+    maxHealth: 20,
+    shieldBlocking: false,
+    hurtFlash: false,
+    isNight: false,
+    monsterCount: 0,
     pointerLocked: false,
     targetLabel: null,
     noticeText: null,
@@ -102,7 +111,7 @@ export default function App() {
     const active = next[selectedSlotRef.current]?.itemId ?? null;
     engineRef.current?.setActiveItem(active);
     try {
-      localStorage.setItem(`verdantcraft_inv_v2_${seedRef.current}`, JSON.stringify(next));
+      localStorage.setItem(`verdantcraft_inv_v3_${seedRef.current}`, JSON.stringify(next));
     } catch {
       // ignore
     }
@@ -232,7 +241,16 @@ export default function App() {
     return () => window.removeEventListener('verdantcraft-wheel-slot', onWheelSlot);
   }, [selectSlot]);
 
-  // Global keyboard shortcuts (E / Tab for Inventory, Esc for Menu/Close, H for HUD, M for Mute)
+  const handleCycleTimeMode = useCallback(() => {
+    setTimeMode((prev) => {
+      const idx = TIME_MODES.findIndex((m) => m.id === prev);
+      const next = TIME_MODES[(idx + 1) % TIME_MODES.length].id;
+      engineRef.current?.setTimeMode(next);
+      return next;
+    });
+  }, []);
+
+  // Global keyboard shortcuts (E / Tab for Inventory, T for Time, Esc for Menu/Close, H for HUD, M for Mute)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.code === 'KeyE' || e.code === 'Tab') {
@@ -245,6 +263,10 @@ export default function App() {
           }
           return 'closed';
         });
+      } else if (e.code === 'KeyT') {
+        if (!menuOpen && modalMode === 'closed') {
+          handleCycleTimeMode();
+        }
       } else if (e.code === 'KeyH') {
         if (!menuOpen && modalMode === 'closed') {
           setHudHidden((prev) => !prev);
@@ -265,7 +287,7 @@ export default function App() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [menuOpen, modalMode]);
+  }, [menuOpen, modalMode, handleCycleTimeMode]);
 
   const handleEnterWorld = () => {
     setMenuOpen(false);
@@ -276,12 +298,6 @@ export default function App() {
   const handleTimeChange = (mode: TimeMode) => {
     setTimeMode(mode);
     engineRef.current?.setTimeMode(mode);
-  };
-
-  const handleCycleTimeMode = () => {
-    const idx = TIME_MODES.findIndex((m) => m.id === timeMode);
-    const next = TIME_MODES[(idx + 1) % TIME_MODES.length].id;
-    handleTimeChange(next);
   };
 
   const handleToggleMute = () => {
@@ -344,6 +360,11 @@ export default function App() {
         <div className="pointer-events-none fixed inset-0 z-10 bg-sky-900/30" />
       )}
 
+      {/* Brief Damage Flash when struck by a night monster */}
+      {hud.hurtFlash && !menuOpen && (
+        <div className="pointer-events-none fixed inset-0 z-10 bg-red-600/25" />
+      )}
+
       {/* WebGL Context Loss Fallback */}
       {webglLost && (
         <div className="absolute inset-0 z-50 flex items-center justify-center bg-stone-950/95 p-6">
@@ -383,12 +404,26 @@ export default function App() {
                 VerdantCraft
               </span>
               <span className="text-stone-500" aria-hidden="true">·</span>
-              <span className="text-emerald-400 font-medium">Peaceful Mode</span>
+              <span className={hud.isNight ? 'text-rose-300 font-medium' : 'text-emerald-400 font-medium'}>
+                {hud.isNight ? 'Night Monsters Active' : 'Daytime Safe'}
+              </span>
               <span className="text-stone-500" aria-hidden="true">·</span>
               <span className="text-stone-300">{hud.timeLabel}</span>
             </div>
             <div className="mt-1 flex items-center gap-2.5 text-[11px] text-stone-400 font-mono-tabular">
               <span>XYZ {hud.x} / {hud.y} / {hud.z}</span>
+              {hud.isNight && (
+                <>
+                  <span className="text-stone-600" aria-hidden="true">·</span>
+                  <span className="text-rose-300">Monsters: {hud.monsterCount}</span>
+                </>
+              )}
+              {hud.shieldBlocking && (
+                <>
+                  <span className="text-stone-600" aria-hidden="true">·</span>
+                  <span className="text-emerald-300">Shield Guard</span>
+                </>
+              )}
               {hud.ridingBoat && (
                 <>
                   <span className="text-stone-600" aria-hidden="true">·</span>
@@ -426,14 +461,16 @@ export default function App() {
             <div className="pointer-events-auto flex items-center gap-2">
               <button
                 onClick={handleCycleTimeMode}
-                title="Cycle Time of Day (Daylight / Golden Hour / Starlight / Auto Cycle)"
+                title="Switch Time of Day / Night Monsters (T)"
                 className={`flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  timeMode === 'cycle'
+                  hud.isNight
+                    ? 'border-indigo-400/50 bg-indigo-950/85 text-indigo-200'
+                    : timeMode === 'cycle'
                     ? 'border-amber-400/50 bg-amber-950/80 text-amber-200'
                     : 'border-white/12 bg-stone-950/84 text-stone-200 hover:bg-stone-900'
                 }`}
               >
-                <Sun className="h-3.5 w-3.5" />
+                {hud.isNight ? <Moon className="h-3.5 w-3.5" /> : <Sun className="h-3.5 w-3.5" />}
                 <span>{TIME_MODES.find((m) => m.id === timeMode)?.label ?? 'Daylight'}</span>
               </button>
               <button
@@ -489,15 +526,45 @@ export default function App() {
             </div>
           )}
 
-          {/* Active Item Name */}
-          <div className="mb-1.5 rounded-md bg-stone-950/84 border border-white/10 px-2.5 py-0.5 text-xs font-medium text-stone-100">
-            {hud.ridingBoat
-              ? 'Sailing Boat · W/S Move · A/D Steer · Shift Dismount'
-              : hud.ridingCycle
-              ? 'Riding Cycle · W/S Pedal · A/D Steer · Shift Dismount'
-              : activeItemDef
-              ? activeItemDef.name
-              : 'Empty Hand'}
+          {/* Health Hearts + Active Item Name */}
+          <div className="mb-1.5 flex items-center gap-3 rounded-md bg-stone-950/84 border border-white/10 px-3 py-1 text-xs font-medium text-stone-100">
+            <div className="flex items-center gap-0.5" title={`Health: ${hud.health}/${hud.maxHealth}`}>
+              {Array.from({ length: 10 }).map((_, idx) => {
+                const full = hud.health >= (idx + 1) * 2;
+                const half = !full && hud.health === idx * 2 + 1;
+                return (
+                  <Heart
+                    key={idx}
+                    className={`h-3.5 w-3.5 ${
+                      full
+                        ? 'fill-rose-500 text-rose-400'
+                        : half
+                        ? 'fill-rose-500/50 text-rose-400'
+                        : 'fill-stone-800 text-stone-600'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+            {hud.shieldBlocking && (
+              <Shield className="h-3.5 w-3.5 text-emerald-400" />
+            )}
+            <span className="text-stone-500" aria-hidden="true">|</span>
+            <span>
+              {hud.ridingBoat
+                ? 'Sailing Boat · W/S Move · A/D Steer · Shift Dismount'
+                : hud.ridingCycle
+                ? 'Riding Cycle · W/S Pedal · A/D Steer · Shift Dismount'
+                : activeItemDef?.id === ItemId.Shield
+                ? 'Oak Shield · Hold Right-Click to Block'
+                : activeItemDef?.id === ItemId.Sword
+                ? 'Iron Sword · Left-Click to Slash Monsters'
+                : activeItemDef?.id === ItemId.Pickaxe
+                ? 'Iron Pickaxe · Mine Stone & Ores'
+                : activeItemDef
+                ? activeItemDef.name
+                : 'Empty Hand'}
+            </span>
           </div>
 
           {/* 9-Slot Voxel Hotbar */}
@@ -550,7 +617,7 @@ export default function App() {
 
           {!controlsCollapsed && (
             <div className="mt-1 rounded-lg border border-white/10 bg-stone-950/84 px-3.5 py-1.5 text-[11px] text-stone-300 whitespace-nowrap">
-              WASD Move · Space Jump / Swim · Left Click Break · Right Click or P Place / Use · E or Tab Inventory · F Fly
+              WASD Move / Ride · Left Click Mine / Attack · Right Click Place / Block / Ride · E Inventory · T Switch Day/Night · F Fly
             </div>
           )}
         </div>
@@ -591,13 +658,13 @@ export default function App() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <p className="text-xs font-medium text-emerald-400">
-                  Peaceful Mode · Seed {seed}
+                  Daytime Peaceful · Night Monsters · Seed {seed}
                 </p>
                 <h1 className="mt-1 font-display text-3xl font-bold tracking-tight text-white">
                   VerdantCraft
                 </h1>
                 <p className="mt-2 text-sm leading-relaxed text-stone-300">
-                  Explore rolling hills, swim or sail boats across lakes, ride Cycles along trails, open the Bonus Chest at spawn, and toggle the Day/Night Cycle anytime.
+                  Explore rolling hills, sail boats and ride Cycles, mine with your Pickaxe, and defend against Zombies, Skeletons, and Spiders with Sword &amp; Shield when Night falls.
                 </p>
               </div>
             </div>
@@ -606,7 +673,7 @@ export default function App() {
             <div className="mt-5">
               <div className="flex items-center gap-1.5 text-xs font-medium text-stone-300">
                 <Sun className="h-3.5 w-3.5 text-amber-300" />
-                <span>Atmosphere &amp; Time of Day</span>
+                <span>Atmosphere &amp; Time of Day (Press T in-game)</span>
               </div>
               <div className="mt-2 grid grid-cols-4 gap-1.5 rounded-xl bg-stone-950 p-1">
                 {TIME_MODES.map((mode) => (
@@ -630,10 +697,10 @@ export default function App() {
               <div className="grid grid-cols-2 gap-y-1.5 gap-x-4">
                 <div><span className="text-white font-medium">WASD</span> Move / Boat / Cycle</div>
                 <div><span className="text-white font-medium">Space</span> Jump / Swim Up</div>
-                <div><span className="text-white font-medium">Left Click</span> Break &amp; Drop</div>
-                <div><span className="text-white font-medium">Right Click / P</span> Place / Ride / Chest</div>
+                <div><span className="text-white font-medium">Left Click</span> Mine / Sword Attack</div>
+                <div><span className="text-white font-medium">Right Click</span> Place / Block / Ride</div>
                 <div><span className="text-white font-medium">E / Tab</span> Inventory &amp; Craft</div>
-                <div><span className="text-white font-medium">Shift</span> Dismount / Replace Water</div>
+                <div><span className="text-white font-medium">T / Shift</span> Time / Dismount</div>
               </div>
             </div>
 

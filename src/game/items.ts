@@ -24,6 +24,9 @@ export enum ItemId {
   WaterBucket = 101,
   EmptyBucket = 102,
   Bicycle = 103,
+  Pickaxe = 104,
+  Sword = 105,
+  Shield = 106,
 }
 
 export type ItemCategory = BlockCategory | 'Transport & Tools';
@@ -34,7 +37,7 @@ export interface ItemDefinition {
   category: ItemCategory;
   maxStack: number;
   blockId?: BlockId;
-  iconType: 'block' | 'boat' | 'bucket_water' | 'bucket_empty' | 'cycle';
+  iconType: 'block' | 'boat' | 'bucket_water' | 'bucket_empty' | 'cycle' | 'pickaxe' | 'sword' | 'shield';
   particleColor: string;
 }
 
@@ -229,9 +232,40 @@ export const ITEM_DEFINITIONS: Record<ItemId, ItemDefinition> = {
     iconType: 'cycle',
     particleColor: '#2ea88d',
   },
+  [ItemId.Pickaxe]: {
+    id: ItemId.Pickaxe,
+    name: 'Iron Pickaxe',
+    category: 'Transport & Tools',
+    maxStack: 1,
+    iconType: 'pickaxe',
+    particleColor: '#98a6b5',
+  },
+  [ItemId.Sword]: {
+    id: ItemId.Sword,
+    name: 'Iron Sword',
+    category: 'Transport & Tools',
+    maxStack: 1,
+    iconType: 'sword',
+    particleColor: '#cfd8e3',
+  },
+  [ItemId.Shield]: {
+    id: ItemId.Shield,
+    name: 'Oak Shield',
+    category: 'Transport & Tools',
+    maxStack: 1,
+    iconType: 'shield',
+    particleColor: '#9b6e3f',
+  },
 };
 
 export const ALL_CREATIVE_ITEMS: ItemId[] = [
+  ItemId.Pickaxe,
+  ItemId.Sword,
+  ItemId.Shield,
+  ItemId.OakBoat,
+  ItemId.Bicycle,
+  ItemId.WaterBucket,
+  ItemId.EmptyBucket,
   ItemId.Grass,
   ItemId.Dirt,
   ItemId.Stone,
@@ -248,10 +282,6 @@ export const ALL_CREATIVE_ITEMS: ItemId[] = [
   ItemId.Glowstone,
   ItemId.GoldBlock,
   ItemId.Chest,
-  ItemId.OakBoat,
-  ItemId.Bicycle,
-  ItemId.WaterBucket,
-  ItemId.EmptyBucket,
 ];
 
 export function blockIdToDropItem(blockId: BlockId): ItemId | null {
@@ -267,23 +297,32 @@ export const INITIAL_INVENTORY_SIZE = 36; // 0..8 = hotbar, 9..35 = main bag
 
 export function createStarterInventory(): Array<ItemStack | null> {
   const slots: Array<ItemStack | null> = new Array(INITIAL_INVENTORY_SIZE).fill(null);
-  slots[0] = { itemId: ItemId.Grass, count: 32 };
-  slots[1] = { itemId: ItemId.OakPlanks, count: 32 };
-  slots[2] = { itemId: ItemId.Cobblestone, count: 32 };
-  slots[3] = { itemId: ItemId.OakLog, count: 16 };
-  slots[4] = { itemId: ItemId.Glowstone, count: 8 };
-  slots[5] = { itemId: ItemId.WaterBucket, count: 1 };
-  slots[6] = { itemId: ItemId.OakBoat, count: 1 };
-  slots[7] = { itemId: ItemId.Bicycle, count: 1 };
-  slots[8] = { itemId: ItemId.Glass, count: 16 };
+  // Hotbar: Pickaxe, Sword, Shield, Boat, Cycle + essential building blocks
+  slots[0] = { itemId: ItemId.Pickaxe, count: 1 };
+  slots[1] = { itemId: ItemId.Sword, count: 1 };
+  slots[2] = { itemId: ItemId.Shield, count: 1 };
+  slots[3] = { itemId: ItemId.OakBoat, count: 1 };
+  slots[4] = { itemId: ItemId.Bicycle, count: 1 };
+  slots[5] = { itemId: ItemId.Grass, count: 32 };
+  slots[6] = { itemId: ItemId.OakPlanks, count: 32 };
+  slots[7] = { itemId: ItemId.Cobblestone, count: 32 };
+  slots[8] = { itemId: ItemId.Glowstone, count: 8 };
+  // Backpack starter supplies
+  slots[9] = { itemId: ItemId.OakLog, count: 16 };
+  slots[10] = { itemId: ItemId.WaterBucket, count: 1 };
+  slots[11] = { itemId: ItemId.Glass, count: 16 };
+  slots[12] = { itemId: ItemId.Chest, count: 1 };
   return slots;
 }
 
 export function createBonusChestSupplies(): Array<ItemStack | null> {
   const slots: Array<ItemStack | null> = new Array(27).fill(null);
-  slots[1] = { itemId: ItemId.OakLog, count: 16 };
-  slots[3] = { itemId: ItemId.OakPlanks, count: 24 };
-  slots[5] = { itemId: ItemId.Glowstone, count: 8 };
+  slots[0] = { itemId: ItemId.Pickaxe, count: 1 };
+  slots[1] = { itemId: ItemId.Sword, count: 1 };
+  slots[2] = { itemId: ItemId.Shield, count: 1 };
+  slots[4] = { itemId: ItemId.OakLog, count: 16 };
+  slots[6] = { itemId: ItemId.OakPlanks, count: 24 };
+  slots[8] = { itemId: ItemId.Glowstone, count: 8 };
   slots[10] = { itemId: ItemId.WaterBucket, count: 1 };
   slots[12] = { itemId: ItemId.OakBoat, count: 1 };
   slots[14] = { itemId: ItemId.Bicycle, count: 1 };
@@ -378,6 +417,51 @@ export const CRAFTING_RECIPES: CraftingRecipe[] = [
       null, null, ItemId.OakPlanks,
       null, ItemId.OakPlanks, null,
       ItemId.Cobblestone, null, ItemId.Cobblestone,
+    ],
+  },
+  {
+    id: 'iron_pickaxe',
+    name: 'Iron Pickaxe',
+    description: '3 Cobblestone + 2 Oak Planks',
+    output: { itemId: ItemId.Pickaxe, count: 1 },
+    ingredients: [
+      { itemId: ItemId.Cobblestone, count: 3 },
+      { itemId: ItemId.OakPlanks, count: 2 },
+    ],
+    pattern: [
+      ItemId.Cobblestone, ItemId.Cobblestone, ItemId.Cobblestone,
+      null, ItemId.OakPlanks, null,
+      null, ItemId.OakPlanks, null,
+    ],
+  },
+  {
+    id: 'iron_sword',
+    name: 'Iron Sword',
+    description: '2 Cobblestone + 1 Oak Plank',
+    output: { itemId: ItemId.Sword, count: 1 },
+    ingredients: [
+      { itemId: ItemId.Cobblestone, count: 2 },
+      { itemId: ItemId.OakPlanks, count: 1 },
+    ],
+    pattern: [
+      null, ItemId.Cobblestone, null,
+      null, ItemId.Cobblestone, null,
+      null, ItemId.OakPlanks, null,
+    ],
+  },
+  {
+    id: 'oak_shield',
+    name: 'Oak Shield',
+    description: '4 Oak Planks + 2 Cobblestone',
+    output: { itemId: ItemId.Shield, count: 1 },
+    ingredients: [
+      { itemId: ItemId.OakPlanks, count: 4 },
+      { itemId: ItemId.Cobblestone, count: 2 },
+    ],
+    pattern: [
+      ItemId.OakPlanks, ItemId.Cobblestone, ItemId.OakPlanks,
+      ItemId.OakPlanks, ItemId.Cobblestone, ItemId.OakPlanks,
+      null, null, null,
     ],
   },
   {

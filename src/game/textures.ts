@@ -481,6 +481,53 @@ export function getItemIconDataUrl(itemId: ItemId): string {
     // Seat & handlebars
     px(5, 6, 3, 1, '#6d4a28');
     px(9, 4, 3, 1, '#cfd6de');
+  } else if (def.iconType === 'pickaxe') {
+    // Crisp 16x16 Iron Pickaxe icon
+    // Wooden handle (bottom-left to upper-right)
+    for (let i = 0; i < 9; i++) {
+      px(3 + i, 12 - i, 1, 1, '#7a522d');
+      px(3 + i, 11 - i, 1, 1, '#9d6e3f');
+    }
+    px(2, 13, 2, 1, '#5a3a1d');
+    // Iron pick head
+    px(6, 2, 6, 2, '#9ba5b0');
+    px(7, 2, 5, 1, '#dde5ed');
+    px(11, 3, 2, 2, '#c4cdd6');
+    px(12, 4, 2, 5, '#9ba5b0');
+    px(13, 5, 1, 4, '#dde5ed');
+    px(5, 3, 2, 1, '#707882');
+    px(11, 9, 2, 1, '#707882');
+  } else if (def.iconType === 'sword') {
+    // Crisp 16x16 Iron Sword icon
+    // Pommel & grip
+    px(2, 12, 2, 2, '#626973');
+    px(4, 11, 1, 1, '#7a522d');
+    px(5, 10, 1, 1, '#9d6e3f');
+    // Crossguard
+    px(4, 8, 2, 2, '#5a3a1d');
+    px(6, 10, 2, 2, '#5a3a1d');
+    px(5, 9, 2, 2, '#8d96a1');
+    // Iron blade
+    for (let i = 0; i < 7; i++) {
+      px(7 + i, 8 - i, 2, 2, '#b6c0cb');
+      px(7 + i, 7 - i, 1, 1, '#eef4fa');
+    }
+    px(13, 2, 2, 2, '#eef4fa');
+  } else if (def.iconType === 'shield') {
+    // Crisp 16x16 Oak & Iron Shield icon
+    px(4, 2, 8, 10, '#787f89');
+    px(5, 12, 6, 2, '#787f89');
+    px(6, 14, 4, 1, '#5d636b');
+    // Wood planks inside rim
+    px(5, 3, 6, 8, '#a67540');
+    px(6, 11, 4, 2, '#956534');
+    // Plank stripes
+    px(7, 3, 1, 9, '#7c5229');
+    px(10, 3, 1, 8, '#8d5f32');
+    // Central iron/emerald boss
+    px(7, 6, 2, 3, '#c8d1db');
+    px(6, 7, 4, 1, '#eef4fa');
+    px(7, 7, 2, 1, '#34d399');
   }
 
   const url = c.toDataURL();

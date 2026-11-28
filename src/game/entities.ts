@@ -1170,3 +1170,449 @@ export class ParticleBurstManager {
     (this.mesh.material as THREE.Material).dispose();
   }
 }
+
+export type HostileKind = 'zombie' | 'skeleton' | 'spider';
+
+export interface HostileMob {
+  id: number;
+  kind: HostileKind;
+  name: string;
+  group: THREE.Group;
+  collider: THREE.Mesh;
+  head: THREE.Group;
+  legs: THREE.Mesh[];
+  arms: THREE.Mesh[];
+  bodyMesh: THREE.Mesh;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+  yaw: number;
+  hp: number;
+  maxHp: number;
+  hurtFlash: number;
+  attackCooldown: number;
+  burnTimer: number;
+  walkPhase: number;
+  onGround: boolean;
+}
+
+export class HostileMobManager {
+  private mobs: HostileMob[] = [];
+  private nextId = 1;
+  private spawnCooldown = 1.2;
+  private scene: THREE.Scene;
+  private sharedGeos: THREE.BufferGeometry[] = [];
+  private sharedMats: THREE.Material[] = [];
+  private colliderMat: THREE.MeshBasicMaterial;
+
+  constructor(scene: THREE.Scene) {
+    this.scene = scene;
+    this.colliderMat = new THREE.MeshBasicMaterial({ visible: false });
+    this.sharedMats.push(this.colliderMat);
+  }
+
+  private createMonsterMesh(
+    kind: HostileKind,
+    id: number
+  ): {
+    group: THREE.Group;
+    collider: THREE.Mesh;
+    head: THREE.Group;
+    legs: THREE.Mesh[];
+    arms: THREE.Mesh[];
+    bodyMesh: THREE.Mesh;
+  } {
+    const group = new THREE.Group();
+    const legs: THREE.Mesh[] = [];
+    const arms: THREE.Mesh[] = [];
+
+    if (kind === 'spider') {
+      const bodyMat = new THREE.MeshStandardMaterial({ color: 0x242129, roughness: 0.85, metalness: 0.08 });
+      const eyeMat = new THREE.MeshBasicMaterial({ color: 0xff2b3d });
+      this.sharedMats.push(bodyMat, eyeMat);
+
+      const thoraxGeo = new THREE.BoxGeometry(0.62, 0.36, 0.52);
+      const abdomenGeo = new THREE.BoxGeometry(0.78, 0.44, 0.66);
+      const headGeo = new THREE.BoxGeometry(0.52, 0.34, 0.4);
+      const legGeo = new THREE.BoxGeometry(0.62, 0.1, 0.1);
+      const eyeGeo = new THREE.BoxGeometry(0.08, 0.08, 0.04);
+      const colliderGeo = new THREE.BoxGeometry(1.15, 0.85, 1.35);
+      this.sharedGeos.push(thoraxGeo, abdomenGeo, headGeo, legGeo, eyeGeo, colliderGeo);
+
+      const bodyMesh = new THREE.Mesh(thoraxGeo, bodyMat);
+      bodyMesh.position.set(0, 0.36, 0.05);
+      bodyMesh.castShadow = true;
+      group.add(bodyMesh);
+
+      const abdomen = new THREE.Mesh(abdomenGeo, bodyMat);
+      abdomen.position.set(0, 0.42, -0.45);
+      abdomen.castShadow = true;
+      group.add(abdomen);
+
+      const head = new THREE.Group();
+      head.position.set(0, 0.38, 0.45);
+      const headMesh = new THREE.Mesh(headGeo, bodyMat);
+      headMesh.castShadow = true;
+      head.add(headMesh);
+
+      const eyeOffsets = [
+        [-0.14, 0.06],
+        [0.14, 0.06],
+        [-0.07, -0.04],
+        [0.07, -0.04],
+      ];
+      for (const [ex, ey] of eyeOffsets) {
+        const eye = new THREE.Mesh(eyeGeo, eyeMat);
+        eye.position.set(ex, ey, 0.2);
+        head.add(eye);
+      }
+      group.add(head);
+
+      for (let side of [-1, 1]) {
+        for (let i = 0; i < 4; i++) {
+          const leg = new THREE.Mesh(legGeo, bodyMat);
+          leg.position.set(side * 0.5, 0.24, 0.25 - i * 0.22);
+          leg.rotation.z = side * -0.42;
+          leg.castShadow = true;
+          group.add(leg);
+          legs.push(leg);
+        }
+      }
+
+      const collider = new THREE.Mesh(colliderGeo, this.colliderMat);
+      collider.position.set(0, 0.44, 0);
+      collider.userData.monsterId = id;
+      group.add(collider);
+
+      return { group, collider, head, legs, arms, bodyMesh };
+    }
+
+    // Humanoid Zombie or Skeleton
+    const isZombie = kind === 'zombie';
+    const skinColor = isZombie ? 0x4f7e44 : 0xd9d8cf;
+    const shirtColor = isZombie ? 0x2c6b78 : 0xb5b3aa;
+    const pantsColor = isZombie ? 0x3b3d70 : 0x8f8d84;
+    const eyeColor = isZombie ? 0x162415 : 0xff3b30;
+
+    const skinMat = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.78, metalness: 0.02 });
+    const shirtMat = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.85, metalness: 0.0 });
+    const pantsMat = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.88, metalness: 0.0 });
+    const eyeMat = new THREE.MeshBasicMaterial({ color: eyeColor });
+    this.sharedMats.push(skinMat, shirtMat, pantsMat, eyeMat);
+
+    const legGeo = new THREE.BoxGeometry(isZombie ? 0.22 : 0.14, 0.68, isZombie ? 0.22 : 0.14);
+    const torsoGeo = new THREE.BoxGeometry(isZombie ? 0.5 : 0.44, 0.68, isZombie ? 0.28 : 0.22);
+    const armGeo = new THREE.BoxGeometry(isZombie ? 0.2 : 0.12, 0.62, isZombie ? 0.2 : 0.12);
+    const headGeo = new THREE.BoxGeometry(0.46, 0.46, 0.46);
+    const eyeGeo = new THREE.BoxGeometry(0.08, 0.06, 0.04);
+    const colliderGeo = new THREE.BoxGeometry(0.88, 1.95, 0.88);
+    this.sharedGeos.push(legGeo, torsoGeo, armGeo, headGeo, eyeGeo, colliderGeo);
+
+    const legL = new THREE.Mesh(legGeo, pantsMat);
+    legL.position.set(-0.13, 0.34, 0);
+    legL.castShadow = true;
+    const legR = new THREE.Mesh(legGeo, pantsMat);
+    legR.position.set(0.13, 0.34, 0);
+    legR.castShadow = true;
+    group.add(legL, legR);
+    legs.push(legL, legR);
+
+    const bodyMesh = new THREE.Mesh(torsoGeo, shirtMat);
+    bodyMesh.position.set(0, 1.02, 0);
+    bodyMesh.castShadow = true;
+    group.add(bodyMesh);
+
+    const armL = new THREE.Mesh(armGeo, skinMat);
+    armL.position.set(-0.34, 1.24, isZombie ? 0.22 : 0.08);
+    armL.rotation.x = isZombie ? -Math.PI * 0.45 : -0.35;
+    armL.castShadow = true;
+    const armR = new THREE.Mesh(armGeo, skinMat);
+    armR.position.set(0.34, 1.24, isZombie ? 0.22 : 0.08);
+    armR.rotation.x = isZombie ? -Math.PI * 0.45 : -0.35;
+    armR.castShadow = true;
+    group.add(armL, armR);
+    arms.push(armL, armR);
+
+    const head = new THREE.Group();
+    head.position.set(0, 1.59, 0);
+    const headMesh = new THREE.Mesh(headGeo, skinMat);
+    headMesh.castShadow = true;
+    head.add(headMesh);
+
+    const eyeL = new THREE.Mesh(eyeGeo, eyeMat);
+    eyeL.position.set(-0.11, 0.03, 0.23);
+    const eyeR = new THREE.Mesh(eyeGeo, eyeMat);
+    eyeR.position.set(0.11, 0.03, 0.23);
+    head.add(eyeL, eyeR);
+    group.add(head);
+
+    const collider = new THREE.Mesh(colliderGeo, this.colliderMat);
+    collider.position.set(0, 0.98, 0);
+    collider.userData.monsterId = id;
+    group.add(collider);
+
+    return { group, collider, head, legs, arms, bodyMesh };
+  }
+
+  private trySpawnNightMonster(world: VoxelWorld, playerX: number, playerZ: number) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 12 + Math.random() * 11;
+      const sx = Math.floor(playerX + Math.cos(angle) * dist);
+      const sz = Math.floor(playerZ + Math.sin(angle) * dist);
+      const sy = world.getSurfaceHeightAt(sx, sz);
+      if (sy <= WATER_LEVEL) continue;
+      if (
+        world.getBlock(sx, sy + 1, sz) !== BlockId.Air ||
+        world.getBlock(sx, sy + 2, sz) !== BlockId.Air
+      ) {
+        continue;
+      }
+
+      const roll = Math.random();
+      const kind: HostileKind = roll < 0.45 ? 'zombie' : roll < 0.78 ? 'skeleton' : 'spider';
+      const id = this.nextId++;
+      const meshBundle = this.createMonsterMesh(kind, id);
+      const maxHp = kind === 'zombie' ? 6 : kind === 'skeleton' ? 5 : 4;
+      const name =
+        kind === 'zombie' ? 'Night Zombie' : kind === 'skeleton' ? 'Night Skeleton' : 'Night Spider';
+
+      meshBundle.group.position.set(sx + 0.5, sy + 1, sz + 0.5);
+      this.scene.add(meshBundle.group);
+
+      this.mobs.push({
+        id,
+        kind,
+        name,
+        ...meshBundle,
+        x: sx + 0.5,
+        y: sy + 1,
+        z: sz + 0.5,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: Math.random() * Math.PI * 2,
+        hp: maxHp,
+        maxHp,
+        hurtFlash: 0,
+        attackCooldown: 0.6,
+        burnTimer: 0,
+        walkPhase: Math.random() * Math.PI * 2,
+        onGround: true,
+      });
+      return;
+    }
+  }
+
+  public getRayCastColliders(): THREE.Object3D[] {
+    return this.mobs.map((m) => m.collider);
+  }
+
+  public getMobById(id: number): HostileMob | undefined {
+    return this.mobs.find((m) => m.id === id);
+  }
+
+  public damageMob(
+    id: number,
+    damage: number,
+    fromX: number,
+    fromZ: number
+  ): { killed: boolean; x: number; y: number; z: number; kind: HostileKind } | null {
+    const idx = this.mobs.findIndex((m) => m.id === id);
+    if (idx === -1) return null;
+    const mob = this.mobs[idx];
+    mob.hp -= damage;
+    mob.hurtFlash = 0.28;
+
+    const dx = mob.x - fromX;
+    const dz = mob.z - fromZ;
+    const len = Math.max(0.1, Math.hypot(dx, dz));
+    mob.vx += (dx / len) * 6.8;
+    mob.vz += (dz / len) * 6.8;
+    mob.vy = 3.2;
+    mob.onGround = false;
+
+    if (mob.hp <= 0) {
+      const info = { killed: true, x: mob.x, y: mob.y, z: mob.z, kind: mob.kind };
+      this.scene.remove(mob.group);
+      this.mobs.splice(idx, 1);
+      return info;
+    }
+
+    return { killed: false, x: mob.x, y: mob.y, z: mob.z, kind: mob.kind };
+  }
+
+  public update(
+    dt: number,
+    world: VoxelWorld,
+    playerX: number,
+    playerY: number,
+    playerZ: number,
+    isNight: boolean,
+    onAttackPlayer: (mob: HostileMob) => { blocked: boolean; knockX: number; knockZ: number },
+    onDaylightBurnOut: (x: number, y: number, z: number) => void
+  ) {
+    const clampedDt = Math.min(dt, 0.05);
+
+    if (isNight) {
+      this.spawnCooldown -= clampedDt;
+      if (this.mobs.length < 7 && this.spawnCooldown <= 0) {
+        this.trySpawnNightMonster(world, playerX, playerZ);
+        this.spawnCooldown = 2.4;
+      }
+    }
+
+    for (let i = this.mobs.length - 1; i >= 0; i--) {
+      const mob = this.mobs[i];
+
+      // Night-only guarantee: monsters burn away swiftly when dawn breaks
+      if (!isNight) {
+        mob.burnTimer += clampedDt;
+        const shrink = Math.max(0.05, 1 - mob.burnTimer * 1.1);
+        mob.group.scale.setScalar(shrink);
+        mob.group.rotation.y += clampedDt * 8;
+        if (mob.burnTimer >= 0.9) {
+          onDaylightBurnOut(mob.x, mob.y + 0.6, mob.z);
+          this.scene.remove(mob.group);
+          this.mobs.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (mob.burnTimer > 0) {
+        mob.burnTimer = 0;
+        mob.group.scale.setScalar(1);
+      }
+
+      const dx = playerX - mob.x;
+      const dz = playerZ - mob.z;
+      const horizDist = Math.hypot(dx, dz);
+
+      // Despawn very far stragglers so spawns stay local
+      if (horizDist > 42) {
+        this.scene.remove(mob.group);
+        this.mobs.splice(i, 1);
+        continue;
+      }
+
+      if (mob.hurtFlash > 0) {
+        mob.hurtFlash = Math.max(0, mob.hurtFlash - clampedDt);
+      }
+      if (mob.attackCooldown > 0) {
+        mob.attackCooldown = Math.max(0, mob.attackCooldown - clampedDt);
+      }
+
+      // Face player smoothly
+      const desiredYaw = Math.atan2(dx, dz);
+      const yawDiff = Math.atan2(Math.sin(desiredYaw - mob.yaw), Math.cos(desiredYaw - mob.yaw));
+      mob.yaw += yawDiff * Math.min(1, clampedDt * 6.5);
+
+      // Chase AI
+      const moveSpeed = mob.kind === 'spider' ? 3.35 : mob.kind === 'skeleton' ? 2.65 : 2.35;
+      const dirX = horizDist > 0.1 ? dx / horizDist : 0;
+      const dirZ = horizDist > 0.1 ? dz / horizDist : 0;
+
+      if (horizDist > 1.35 && horizDist < 32 && mob.hurtFlash < 0.08) {
+        const nextX = mob.x + dirX * moveSpeed * clampedDt;
+        const nextZ = mob.z + dirZ * moveSpeed * clampedDt;
+        const bx = Math.floor(nextX);
+        const bz = Math.floor(nextZ);
+        const curY = Math.floor(mob.y);
+
+        const frontFeet = world.getBlock(bx, curY, bz);
+        const frontHead = world.getBlock(bx, curY + 1, bz);
+
+        if (
+          (frontFeet === BlockId.Air || !BLOCK_DEFINITIONS[frontFeet].solid) &&
+          (frontHead === BlockId.Air || !BLOCK_DEFINITIONS[frontHead].solid)
+        ) {
+          mob.x = nextX;
+          mob.z = nextZ;
+        } else if (
+          frontFeet !== BlockId.Air &&
+          BLOCK_DEFINITIONS[frontFeet].solid &&
+          frontHead === BlockId.Air &&
+          world.getBlock(bx, curY + 2, bz) === BlockId.Air
+        ) {
+          if (mob.onGround) {
+            mob.vy = 6.2;
+            mob.onGround = false;
+          }
+          mob.x = nextX;
+          mob.z = nextZ;
+        }
+        mob.walkPhase += clampedDt * 9;
+      }
+
+      // Knockback velocity integration
+      if (Math.abs(mob.vx) > 0.05 || Math.abs(mob.vz) > 0.05) {
+        const kx = mob.x + mob.vx * clampedDt;
+        const kz = mob.z + mob.vz * clampedDt;
+        const bkx = Math.floor(kx);
+        const bkz = Math.floor(kz);
+        const blockCheck = world.getBlock(bkx, Math.floor(mob.y + 0.5), bkz);
+        if (blockCheck === BlockId.Air || !BLOCK_DEFINITIONS[blockCheck].solid) {
+          mob.x = kx;
+          mob.z = kz;
+        } else {
+          mob.vx = 0;
+          mob.vz = 0;
+        }
+        mob.vx = THREE.MathUtils.damp(mob.vx, 0, 7, clampedDt);
+        mob.vz = THREE.MathUtils.damp(mob.vz, 0, 7, clampedDt);
+      }
+
+      // Gravity & ground snap
+      mob.vy -= 20 * clampedDt;
+      const nextY = mob.y + mob.vy * clampedDt;
+      const under = world.getBlock(Math.floor(mob.x), Math.floor(nextY - 0.02), Math.floor(mob.z));
+      if (mob.vy <= 0 && under !== BlockId.Air && BLOCK_DEFINITIONS[under].solid) {
+        mob.y = Math.floor(nextY - 0.02) + 1;
+        mob.vy = 0;
+        mob.onGround = true;
+      } else {
+        mob.y = nextY;
+        mob.onGround = false;
+      }
+
+      // Melee attack if close
+      if (horizDist < 1.85 && Math.abs(playerY - mob.y) < 1.85 && mob.attackCooldown <= 0) {
+        mob.attackCooldown = 1.25;
+        const res = onAttackPlayer(mob);
+        if (res.blocked) {
+          mob.vx += res.knockX * 7.8;
+          mob.vz += res.knockZ * 7.8;
+          mob.vy = 3.4;
+          mob.hurtFlash = 0.16;
+        }
+      }
+
+      mob.group.position.set(mob.x, mob.y, mob.z);
+      mob.group.rotation.y = mob.yaw;
+      mob.group.rotation.z = mob.hurtFlash > 0 ? Math.sin(mob.hurtFlash * 35) * 0.25 : 0;
+
+      // Animate legs
+      const swing = Math.sin(mob.walkPhase) * 0.52;
+      if (mob.kind === 'spider') {
+        for (let l = 0; l < mob.legs.length; l++) {
+          mob.legs[l].rotation.y = (l % 2 === 0 ? 1 : -1) * swing * 0.45;
+        }
+      } else if (mob.legs.length >= 2) {
+        mob.legs[0].rotation.x = swing;
+        mob.legs[1].rotation.x = -swing;
+      }
+    }
+  }
+
+  public dispose() {
+    for (const m of this.mobs) {
+      this.scene.remove(m.group);
+    }
+    this.mobs = [];
+    this.sharedGeos.forEach((g) => g.dispose());
+    this.sharedMats.forEach((m) => m.dispose());
+  }
+}
