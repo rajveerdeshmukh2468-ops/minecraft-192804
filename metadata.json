@@ -1,0 +1,6 @@
+{
+  "name": "VerdantCraft — Peaceful Voxel Sandbox",
+  "description": "A serene 3D voxel building and exploration game in Peaceful Mode with procedural terrain, passive wildlife, day-night ambiance, and creative block building.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
